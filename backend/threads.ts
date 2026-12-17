@@ -1,7 +1,7 @@
 // Core BB data: threads, machines, turns and delegated agents.
 // Queries project operational fields only. Message text is never selected.
 import type { DatabaseSync } from "node:sqlite";
-import { THREAD_ID } from "../shared.ts";
+import { BUSY_STATUSES, THREAD_ID } from "../shared.ts";
 import { all, one } from "./db.ts";
 import { WORK_KINDS, type Activity, type Job, type Machine, type WorkGroup } from "./schemas.ts";
 import { actor, stamp, tidy, titleCase, token } from "./text.ts";
@@ -190,8 +190,11 @@ export class ThreadReader {
   work(core: DatabaseSync, thread: ThreadRow, now: number): WorkGroup {
     const latest = latestRequest(core, thread.id);
     const turn = currentTurn(core, thread, latest?.at, now);
-    const state = leadState(thread.status);
-    const lead: Job = { ...actor(thread.provider, latest?.model), ref: token(thread.id), state, ...turn };
+    const recorded = leadState(thread.status);
+    // BB is starting, queueing or stopping the turn. That is no outcome to follow up.
+    const queued = recorded === "waiting" && (BUSY_STATUSES as readonly string[]).includes(thread.status);
+    const state = queued ? "pending" : recorded;
+    const lead: Job = { ...actor(thread.provider, latest?.model), ref: token(thread.id), state, ...turn, ...(queued ? { end: null } : {}) };
     if (state === "running") withActivity(lead, lastOperation(core, thread.id, turn.start));
     const { running, finished, earlier } = this.delegations(core, thread, turn.start, now, true);
 
@@ -214,7 +217,7 @@ export class ThreadReader {
     return {
       key: "thread", title: "Thread activity", type: "work", ref: token(thread.id), builder: lead,
       reviews: [...running, ...finished].sort((a, b) => a.start - b.start),
-      earlier: earlier.reverse(), active: running.length > 0 || state === "running",
+      earlier: earlier.reverse(), active: running.length > 0 || state === "running" || queued,
     };
   }
 

@@ -44,13 +44,27 @@ export function createSource(dataDir: string, report: (problem: string) => void 
   const workflows = new WorkflowReader();
   const core = () => dbs.open(join(dataDir, "bb.db"));
 
-  /** Reads another plugin's data. If that fails the answer says so. */
-  function optional<T>(plugin: "tasks" | "workflows", warnings: Set<WarningCode>, fallback: T, read: (db: DatabaseSync) => T): T {
+  // What is failing now, by plugin when its data will not open, else by read.
+  const failing = new Map<string, string>();
+
+  /**
+   * Reads another plugin's data. If that fails every answer says so, but the
+   * log hears of it once, until the problem changes or that read works again.
+   */
+  function optional<T>(plugin: "tasks" | "workflows", warnings: Set<WarningCode>, fallback: T, read: (db: DatabaseSync) => T, name: string): T {
+    let step: string = plugin;
     try {
-      return read(dbs.open(join(dataDir, "plugins", plugin, "data.db")));
+      const db = dbs.open(join(dataDir, "plugins", plugin, "data.db"));
+      failing.delete(step);
+      step = `${plugin} ${name}`;
+      const answer = read(db);
+      failing.delete(step);
+      return answer;
     } catch (error) {
       warnings.add(`${plugin}-unavailable`);
-      report(`${plugin} data could not be read: ${error instanceof Error ? error.message : "unknown error"}`);
+      const problem = `${plugin} data could not be read: ${error instanceof Error ? error.message : "unknown error"}`;
+      if (![...failing.values()].includes(problem)) report(problem);
+      failing.set(step, problem);
       return fallback;
     }
   }
@@ -68,7 +82,7 @@ export function createSource(dataDir: string, report: (problem: string) => void 
   }
 
   function linkedFor(ids: string[], warnings: Set<WarningCode>) {
-    const linked = optional("tasks", warnings, null, (db) => linkedTasks(db, ids));
+    const linked = optional("tasks", warnings, null, (db) => linkedTasks(db, ids), "linked");
     return (id: string) => linked?.get(id) ?? [];
   }
 
@@ -76,9 +90,9 @@ export function createSource(dataDir: string, report: (problem: string) => void 
     begin();
     const at = Date.now();
     const warnings = new Set<WarningCode>();
-    const unlinked = optional("tasks", warnings, [], unlinkedTasks);
-    const tasked = new Set(optional("tasks", warnings, [], inProgressThreadIds));
-    const runs = optional<LiveRun[]>("workflows", warnings, [], liveRuns);
+    const unlinked = optional("tasks", warnings, [], unlinkedTasks, "unlinked");
+    const tasked = new Set(optional("tasks", warnings, [], inProgressThreadIds, "in progress"));
+    const runs = optional<LiveRun[]>("workflows", warnings, [], liveRuns, "live");
     const db = core();
     const { rows, machines } = consistently(db, () => ({
       rows: overviewRows(db, tasked, runs, at, readBackground(db, warnings)), machines: machineList(db, live, warnings),
@@ -186,7 +200,7 @@ export function createSource(dataDir: string, report: (problem: string) => void 
         }
       }
       return read;
-    });
+    }, "runs");
     const linked = linkedFor([thread.id], warnings)(thread.id);
     return {
       at, thread: { ...describe(thread), ...(base.background ? {background:base.background} : {}) },

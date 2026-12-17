@@ -157,7 +157,7 @@ function MachineFilter({ data, places, value, onChange }: {
 export function Overview({ feed, machine, onMachine, onShow, onOpen }: {
   feed: Feed<OverviewData>; machine: string | null; onMachine: (id: string | null) => void;
 } & Actions) {
-  const { data, live, failed, refresh } = feed;
+  const { data, live, failed, slow, refresh } = feed;
   const [view, setView] = useState<FloorView>(desk.view);
   const [paused, setPaused] = useState(desk.paused);
   const [, turned] = useReducer((n: number) => n + 1, 0);
@@ -166,7 +166,9 @@ export function Overview({ feed, machine, onMachine, onShow, onOpen }: {
       <div className="sf-wrap">
         {failed
           ? <Empty onRetry={refresh}>The running threads could not be loaded.</Empty>
-          : <Empty>Loading running threads</Empty>}
+          : slow
+            ? <Empty onRetry={refresh}>The connection is slow. Still loading the running threads.</Empty>
+            : <Empty>Loading running threads</Empty>}
       </div>
     );
   }

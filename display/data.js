@@ -20,6 +20,8 @@ const isReview=()=>false;
 const signature=job=>[job.ref,job.who,job.model,job.start,job.end,job.state].join('|');
 const isWorker=id=>/^r[0-9]+$/.test(id);
 const isRunning=j=>['running','pending','queued','active'].includes(j?.state);
+// Open in BB, but waiting for its turn. Nothing is running in it.
+const isQueued=j=>['pending','queued'].includes(j?.state);
 const isDone=j=>['built','done','report','pass','fix','idle','failed','blocked','unconfirmed','cancelled','canceled','timed_out','stopped'].includes(j?.state);
 const palette={mint:[50,235,166],blue:[75,180,255],teal:[15,207,189],lilac:[178,139,255],rose:[244,132,100],gold:[255,143,31],copper:[231,119,70],pale:[150,165,180]};
 function brand(name){

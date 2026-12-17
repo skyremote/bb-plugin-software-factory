@@ -136,9 +136,9 @@ function boardFoot(){
 }
 function stepDisplay(z){
  const g=z.current,working=z.active,flags=z.flags.length;
- const n=working.length,done=z.builds.filter(row=>row.j.state!=='idle').length;
-  const last=working.filter(r=>r.j.activity).sort((a,b)=>b.j.activity.at-a.j.activity.at)[0];
+ const busy=working.filter(r=>!isQueued(r.j)),queue=working.filter(r=>isQueued(r.j)),n=busy.length,done=z.builds.filter(row=>row.j.state!=='idle').length;
+  const last=busy.filter(r=>r.j.activity).sort((a,b)=>b.j.activity.at-a.j.activity.at)[0];
   const lead=g.builder,people=g.reviews.length,num=people+g.earlier.length;
-  if(people>0&&!n&&!flags&&g.key==='thread')return {meta:'Thread activity',head:word(people,'agent')+' finished',body:word(num,'assignment')+' returned.'+(people>6?' The floor shows the six most recent.':'')};
-  return {meta:g.key==='thread'?'Thread activity':'Workflow activity',head:n?word(n,'agent')+' working':flags?'Follow-up needed':done?'Work returned':'Thread idle',body:last?last.j.who+' · '+activityLabel(last.j)+' at '+lessTime(last.j.activity.at)+'.':n?working.slice(0,3).map(u=>u.j.who).join(', ')+(n>3?' and '+(n-3)+' more':'')+(n===1?' is':' are')+' working.':flags?word(flags,'call')+' to check.':done?word(done,'result')+' returned to this thread.':lead.who+' has no work running.'}
+  if(people>0&&!working.length&&!flags&&g.key==='thread')return {meta:'Thread activity',head:word(people,'agent')+' finished',body:word(num,'assignment')+' returned.'+(people>6?' The floor shows the six most recent.':'')};
+  return {meta:g.key==='thread'?'Thread activity':'Workflow activity',head:n?word(n,'agent')+' working':queue.length?'Waiting for '+(queue.length===1?'its turn':'their turn'):flags?'Follow-up needed':done?'Work returned':'Thread idle',body:last?last.j.who+' · '+activityLabel(last.j)+' at '+lessTime(last.j.activity.at)+'.':n?busy.slice(0,3).map(u=>u.j.who).join(', ')+(n>3?' and '+(n-3)+' more':'')+(n===1?' is':' are')+' working.':queue.length?'No agent is working right now.':flags?word(flags,'call')+' to check.':done?word(done,'result')+' returned to this thread.':lead.who+' has no work running.'}
 }

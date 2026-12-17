@@ -116,88 +116,177 @@ const MAX_WAIT_MS = 30_000;
 const TIMEOUT_MS = 15_000;
 /** Data that has not moved on for this long is no longer called live. */
 const STALE_MS = 30_000;
+/** A first load that takes this long says so. Try again may then send a stalled request again. */
+const SLOW_MS = 4_000;
+/** The least rest between two checks when the window comes back. */
+const RETURN_GAP_MS = 2_000;
+/** How long data must have stood still before a server clock that went back is believed. */
+const REWIND_MS = 60_000;
+
+/** Time since `then`. If this computer's clock went back, the answer is unknown, so it counts as long ago. */
+const age = (then: number) => {
+  const gap = Date.now() - then;
+  return gap < -1_000 ? Infinity : Math.max(0, gap);
+};
 
 // One open request per feed, even if the sidebar page and a thread tab show the same thread.
-const flights = new Map<string, Promise<unknown>>();
-function fly(key: string, call: () => Promise<unknown>): Promise<unknown> {
+type Call = () => Promise<unknown>;
+type Reply = { body: unknown; sentAt: number };
+type Flight = { reply: Promise<Reply>; sentAt: number; send: (call: Call) => void };
+const flights = new Map<string, Flight>();
+
+/** Sends an open request again if it has waited `after` ms. Every viewer keeps waiting on the same reply. */
+function resend(key: string, call: Call, after: number) {
   const open = flights.get(key);
-  if (open) return open;
+  if (open && age(open.sentAt) >= after) open.send(call);
+}
+
+/** Joins the open request, or starts one. The wait can outlast its timer if the computer slept, so its age counts too. */
+function fly(key: string, call: Call, after = TIMEOUT_MS): Promise<Reply> {
+  resend(key, call, after);
+  const open = flights.get(key);
+  if (open) return open.reply;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("No reply in time")), TIMEOUT_MS);
-  });
-  const flight: Promise<unknown> = Promise.race([Promise.resolve().then(call), limit]).finally(() => {
+  let turn = 0;
+  const flight = { sentAt: 0 } as Flight;
+  flight.reply = new Promise<Reply>((resolve, reject) => {
+    flight.send = (next) => {
+      const mine = ++turn;
+      const sentAt = Date.now();
+      flight.sentAt = sentAt;
+      clearTimeout(timer);
+      timer = setTimeout(() => reject(new Error("No reply in time")), TIMEOUT_MS);
+      // BB cannot cancel a call. A replaced one may still answer within its own limit, but cannot fail the new one.
+      Promise.resolve().then(next).then(
+        (body) => { if (mine === turn || age(sentAt) < TIMEOUT_MS) resolve({ body, sentAt }); },
+        (cause: unknown) => { if (mine === turn) reject(cause); },
+      );
+    };
+  }).finally(() => {
     clearTimeout(timer);
     if (flights.get(key) === flight) flights.delete(key);
   });
   flights.set(key, flight);
-  return flight;
+  flight.send(call);
+  return flight.reply;
 }
 
-export type Feed<T> = { data: T | null; live: boolean; failed: boolean; refresh: () => void };
+/** `slow` means the first load is still waiting. It is never set once there is data. */
+export type Feed<T> = { data: T | null; live: boolean; failed: boolean; slow: boolean; refresh: () => void };
 
 type Source<T> = {
   key: string;
-  call: () => Promise<unknown>;
+  call: Call;
   parse: (reply: unknown) => T | null;
   busy: (data: T) => boolean;
+  /** Set only where the whole screen can step back to an earlier server time. */
+  rewinds?: boolean;
 };
 
 /** Callers showing a thread must be keyed by its id, so a new thread starts with no data. */
 function useFeed<T extends { at: number }>(source: Source<T>, visible: boolean): Feed<T> {
-  const [state, setState] = useState<{ data: T | null; live: boolean; failed: boolean }>({
-    data: null, live: false, failed: false,
+  const [state, setState] = useState<Omit<Feed<T>, "refresh">>({
+    data: null, live: false, failed: false, slow: false,
   });
   const [asked, setAsked] = useState(0);
   const latest = useRef(source);
   latest.current = source;
-  const memo = useRef({ data: null as T | null, movedAt: 0, settledAt: 0, fails: 0 });
+  const memo = useRef({
+    data: null as T | null, movedAt: 0, settledAt: 0, fails: 0, behind: 0, away: false, again: false,
+  });
 
   useEffect(() => {
     if (!visible) return;
     const m = memo.current;
     let gone = false;
+    let flying = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const stale = () => age(m.movedAt) > STALE_MS;
     const pause = () => {
       const base = m.data && !latest.current.busy(m.data) ? IDLE_MS : ACTIVE_MS;
       return Math.min(MAX_WAIT_MS, base * 2 ** m.fails);
     };
     const publish = (failed: boolean) => {
-      const live = !failed && m.data !== null && Date.now() - m.movedAt <= STALE_MS;
+      const live = !failed && m.data !== null && !stale();
       const data = m.data;
-      setState((s) => (s.data === data && s.live === live && s.failed === failed ? s : { data, live, failed }));
+      setState((s) => (s.data === data && s.live === live && s.failed === failed && !s.slow ? s : { data, live, failed, slow: false }));
     };
     const run = async () => {
-      const { key, call, parse } = latest.current;
+      const { key, call, parse, rewinds } = latest.current;
+      const after = m.again ? SLOW_MS : TIMEOUT_MS;
+      m.again = false;
+      flying = true;
+      if (!m.data) late = setTimeout(() => setState((s) => ({ ...s, slow: true })), SLOW_MS);
       let next: T | null = null;
+      let sentAt = 0;
       try {
-        next = parse(await fly(key, call));
+        const reply = await fly(key, call, after);
+        next = parse(reply.body);
+        sentAt = reply.sentAt;
       } catch {
         // Treated the same as a reply that fails its checks.
       }
+      clearTimeout(late);
       if (gone) return;
+      flying = false;
       m.settledAt = Date.now();
       if (next) {
         m.fails = 0;
-        // A repeated or older reply changes nothing on screen.
-        if (!m.data || next.at > m.data.at) { m.data = next; m.movedAt = m.settledAt; }
+        // A repeated or older reply changes nothing on screen. The one exception is a server clock that
+        // went back: after a long standstill, two older replies in a row, the second later than the first.
+        const older = m.data !== null && next.at < m.data.at;
+        const rewound = older && !!rewinds && m.behind > 0 && next.at > m.behind && age(m.movedAt) > REWIND_MS;
+        if (!m.data || next.at > m.data.at || rewound) {
+          m.data = next;
+          // Counted from the request, so a reply that was held up is never called fresh.
+          m.movedAt = sentAt;
+          m.behind = 0;
+        } else m.behind = older ? next.at : 0;
       } else {
+        m.behind = 0;
         m.fails = Math.min(m.fails + 1, 4);
       }
       publish(next === null);
       timer = setTimeout(run, pause());
     };
-    if (m.data && Date.now() - m.movedAt > STALE_MS) publish(m.fails > 0);
-    const wait = m.settledAt ? Math.max(0, m.settledAt + pause() - Date.now()) : 0;
-    if (wait) timer = setTimeout(run, wait);
-    else void run();
-    return () => { gone = true; clearTimeout(timer); };
+    /** Keeps to the normal pause. Only a window that came back to missing, failed or stale data shortens it. */
+    const start = (back: boolean) => {
+      const rested = age(m.settledAt);
+      const lacking = !m.data || m.fails > 0 || stale();
+      const wait = (back && lacking ? Math.min(pause(), RETURN_GAP_MS) : pause()) - rested;
+      if (wait > 0) timer = setTimeout(run, wait);
+      else void run();
+    };
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      if (flying) { resend(latest.current.key, latest.current.call, TIMEOUT_MS); return; }
+      clearTimeout(timer);
+      start(true);
+    };
+    if (m.data && stale()) publish(m.fails > 0);
+    start(m.away);
+    m.away = false;
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    return () => {
+      gone = true;
+      m.away = document.visibilityState === "hidden";
+      clearTimeout(timer);
+      clearTimeout(late);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+    };
   }, [visible, asked]);
 
+  // Never touches the data on screen. It clears only the message and the wait.
   const refresh = useCallback(() => {
     memo.current.settledAt = 0;
     memo.current.fails = 0;
-    setState((s) => (s.failed ? { ...s, failed: false } : s));
+    memo.current.again = true;
+    setState((s) => (s.failed || s.slow ? { ...s, failed: false, slow: false } : s));
     setAsked((n) => n + 1);
   }, []);
   return { ...state, refresh };
@@ -210,6 +299,8 @@ export function useOverviewFeed(visible: boolean): Feed<Overview> {
     call: () => rpc.call("overview", null),
     parse: parseOverview,
     busy: (d) => d.threads.some((t) => isMoving(t.status) || hasHelpers(t) || t.retry?.pending === true),
+    // The board's frame refuses an earlier time, so only the overview may step back.
+    rewinds: true,
   }, visible);
 }
 

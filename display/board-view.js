@@ -12,7 +12,7 @@ function drawSources(z){
  }
  el.value=z.data.key;setText(B('scopeLabel'),title);
  el.disabled=items.length<2;B('scopeChevron').hidden=el.disabled;
- const crew=currentCrew(),n=callList(crew).filter(isRunning).length;
+ const crew=currentCrew(),n=callList(crew).filter(j=>isRunning(j)&&!isQueued(j)).length;
 }
 function drawOverview(z){
  const wordage=stepDisplay(z),summary=B('boardStep');

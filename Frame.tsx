@@ -167,7 +167,7 @@ const Board = memo(function Board({ threadId, shown, composer, onBack, onOpen }:
   const { node, ref, visible: onScreen } = useOnScreen();
   const visible = shown && onScreen;
   const { mode, reported, palette, probe } = useThemeMode(visible);
-  const { data, live, failed, refresh } = useFloorFeed(threadId, visible);
+  const { data, live, failed, slow, refresh } = useFloorFeed(threadId, visible);
   const [source, setSource] = useState<string | null>(null);
   const [fault, setFault] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -241,6 +241,8 @@ const Board = memo(function Board({ threadId, shown, composer, onBack, onOpen }:
         <div className="sf-stage"><Empty onRetry={retry}>The board stopped. Your thread is not affected.</Empty></div>
       ) : !data && failed ? (
         <div className="sf-stage"><Empty onRetry={refresh}>This thread's activity could not be loaded.</Empty></div>
+      ) : !data && slow ? (
+        <div className="sf-stage"><Empty onRetry={refresh}>The connection is slow. Still loading this thread's activity.</Empty></div>
       ) : !data || source === null ? (
         <div className="sf-stage"><Empty>Loading activity</Empty></div>
       ) : (

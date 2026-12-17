@@ -12,7 +12,7 @@ interface RunRow {
   started_at: number | null; finished_at: number | null; origin_provider: string; origin_model: string;
 }
 interface CallRow {
-  run: string; idx: number; ref: string | null; title: string | null; phase: string | null;
+  run: string; idx: number; ref: string | null; phase: string | null;
   provider: string; model: string; status: string; start: number; end: number | null;
 }
 
@@ -22,7 +22,7 @@ const runState = (status: string): RunState =>
 const succeeded = (status: string) => status === "succeeded" || status === "completed";
 
 const RUN_FIELDS = "id,origin_thread_id,project_id,substr(name,1,65) name,status,phase,started_at,finished_at,origin_provider,origin_model";
-const CALL_FIELDS = `run_id run,call_index idx,child_thread_id ref,substr(json_extract(options_json,'$.title'),1,120) title,
+const CALL_FIELDS = `run_id run,call_index idx,child_thread_id ref,
   substr(json_extract(options_json,'$.phase'),1,80) phase,resolved_provider provider,resolved_model model,status,
   coalesce(started_at,created_at) start,finished_at end`;
 
@@ -41,6 +41,8 @@ function runGroups(db: DatabaseSync, run: RunRow, leadRef: string): WorkGroup[] 
   const calls = all<CallRow>(db, `SELECT ${CALL_FIELDS} FROM workflow_calls WHERE run_id=? ORDER BY call_index DESC LIMIT 240`, run.id);
   const phases = new Map<string, Job[]>();
   for (const call of calls.reverse()) {
+    // Without a start it has no place on the board. The other calls still do.
+    if (!stamp(call.start)) continue;
     const title = tidy(call.phase, 65) || titleCase(slug(run.name)) || "Workflow";
     const jobs = phases.get(title) ?? [];
     jobs.push(callJob(call));

@@ -157,3 +157,38 @@ test('Both sides agree on what counts as an issue', () => {
     assert.equal(!!followUp(floor, 'thread', [ref(2)]), b.run(`isIssue({state:'${state}'})`), state);
   }
 });
+
+// The board's own reading of a floor, run without a page.
+function readBoard(floor) {
+  const read = name => fs.readFileSync(path.join(__dirname, '../display', name), 'utf8');
+  const word = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+  const context = vm.createContext({
+    paths: {}, byId: () => null, cleanText: String, word, clock: () => '12:00:00', dayFormat: { format: () => '' }, isHome: () => false,
+    record: floor, groups: [], liveMode: true, liveReady: true, seed: {}, scope: [], briefs: { stages: [], issue: {} },
+  });
+  const states = read('data.js').match(/^const is(?:Running|Queued)=.*;$/gm).join('\n');
+  vm.runInContext([states, read('events.js'), read('board-data.js')].join('\n'), context);
+  return JSON.parse(vm.runInContext(`groups=groupJobs(record);
+    const z=deriveBoard(getBoardData(),record.at),{head,body}=stepDisplay(z),names=rows=>rows.map(row=>nomen(row.j));
+    JSON.stringify({head,body,work:names(z.work),flags:names(z.flags)})`, context));
+}
+
+test('A lead waiting for its turn is open work, never working and never a follow-up', () => {
+  const show = (state, reviews = [], active = false) => {
+    const floor = normal();
+    floor.at = at + 60_000;
+    floor.other = [];
+    floor.work = { ...floor.work, active, builder: job(1, state, active ? { end: null } : {}), reviews, earlier: [] };
+    return readBoard(floor);
+  };
+  assert.deepEqual(show('pending', [], true), { head: 'Waiting for its turn', body: 'No agent is working right now.', work: ['Pending'], flags: [] });
+  // Helpers keep their own state beside it.
+  assert.deepEqual(show('pending', [job(2, 'failed')], true), { head: 'Waiting for its turn', body: 'No agent is working right now.', work: ['Pending'], flags: ['Failed'] });
+  assert.equal(show('pending', [job(2, 'done')], true).head, 'Waiting for its turn');
+  assert.equal(show('pending', [job(2, 'running', { end: null })], true).head, '1 agent working');
+  assert.equal(show('running', [], true).head, '1 agent working');
+  for (const [state, name] of [['failed', 'Failed'], ['blocked', 'Blocked'], ['waiting', 'Waiting']]) {
+    const board = show(state);
+    assert.deepEqual([board.head, board.work, board.flags], ['Follow-up needed', [], [name]]);
+  }
+});

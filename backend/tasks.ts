@@ -4,6 +4,9 @@ import { all } from "./db.ts";
 import { TASK_STATES, type LinkedTask } from "./schemas.ts";
 import { tidy } from "./text.ts";
 
+/** A number the wire format takes. One bad row must not cost the whole answer. */
+const isTaskNumber = (n: number): boolean => Number.isSafeInteger(n) && n > 0 && n < 1e12;
+
 /** Open work with genuinely no thread at all. Never expose a hidden or archived
  * thread by treating its links as missing. */
 export function unlinkedTasks(db: DatabaseSync): LinkedTask[] {
@@ -12,7 +15,7 @@ export function unlinkedTasks(db: DatabaseSync): LinkedTask[] {
      FROM tasks t JOIN projects p ON p.id=t.project_id
      WHERE t.status='in_progress' AND NOT EXISTS (SELECT 1 FROM task_threads x WHERE x.task_id=t.id)
      ORDER BY p.prefix,t.number DESC`)
-    .filter(({prefix,n})=>/^[A-Z][A-Z0-9_]{0,15}$/.test(prefix) && Number.isSafeInteger(n) && n>0)
+    .filter(({prefix,n})=>/^[A-Z][A-Z0-9_]{0,15}$/.test(prefix) && isTaskNumber(n))
     .map(({prefix,n,title})=>({key:`${prefix}-${n}`, n, title: tidy(title,154), state:'in_progress'}));
 }
 
@@ -29,7 +32,7 @@ export function linkedTasks(db: DatabaseSync, threads: string[]): Map<string, Li
   const byThread = new Map<string, LinkedTask[]>(threads.map((id) => [id, []]));
   for (const { thread, prefix, n, title, state } of rows) {
     const list = byThread.get(thread);
-    if (!list || !/^[A-Z][A-Z0-9_]{0,15}$/.test(prefix) || !Number.isSafeInteger(n) || !isTaskState(state)) continue;
+    if (!list || !/^[A-Z][A-Z0-9_]{0,15}$/.test(prefix) || !isTaskNumber(n) || !isTaskState(state)) continue;
     list.push({ key: `${prefix}-${n}`, n, title: tidy(title, 154), state });
   }
   return byThread;

@@ -32,7 +32,7 @@ A task marked in progress can belong to a quiet thread. That is why the task cou
 
 ![A thread board with work in progress, a follow-up and a returned result](screenshots/board.png)
 
-1. In a thread, click **+** on the right and choose **Software Factory**.
+1. In a thread, click **+** on the right and choose **Software Factory**. Leave that tab selected and the floor follows you to the next thread. Switch to another tab or close the panel to stop following.
 2. On **Board**, choose the current thread or a workflow phase at the top. **Tasks** lists linked tasks. **Activity** and **Replay** let you trace recorded handovers.
 3. Open an item under **Follow-up**. **Add to chat** appends a short request to this thread’s draft. Edit it and press **Send** when you are ready.
 
@@ -46,7 +46,7 @@ Software Factory uses BB’s plugin SDK to read the connected machines and open 
 
 Thread titles, provider and model labels, task keys and titles, workflow labels, timestamps, machine names and activity status can be visible in the overview. Use it with people who are allowed to see work across this BB instance. The plugin does not change task state, run commands, retry work or submit messages. BB handles a message in the usual way when you send it.
 
-Both views follow BB’s colour scheme. The factory uses a local image, vector paths and CSS. **Pause** stops the motion and keeps the data current. The floor respects reduced motion and stops moving when hidden. The view requests updates only while visible. This plugin relies on the current BB database layout. After a BB upgrade, check the plugin version if a source appears unavailable.
+Both views follow BB’s colour scheme. The factory uses a local image, vector paths and CSS. **Pause** stops the motion and keeps the data current. When you leave a thread board to type, the animation pauses. Click back into the board to resume it. The floor respects reduced motion and stops moving when hidden. The view requests updates only while visible. This plugin relies on the current BB database layout. After a BB upgrade, check the plugin version if a source appears unavailable.
 
 ## Build and test
 

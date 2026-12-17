@@ -15,6 +15,10 @@ let active: string | null = null;
 const route = () => active;
 let looking = false;
 let follow = false;
+/** How long a switch may wait for the next thread's tabs. After this, a tab that appears is the user's own. */
+const FOLLOW_MS = 5_000;
+let followBy = 0;
+const following = () => follow && Date.now() <= followBy;
 
 // Only this window's focused route can carry an open factory over to the next
 // thread. Going to a plugin page clears it, as does leaving the conversation.
@@ -23,7 +27,8 @@ export function FollowThreads() {
   const here = page ? null : threadId;
   useLayoutEffect(() => {
     if (active === here) return;
-    follow = Boolean(here && active && (looking || follow));
+    follow = Boolean(here && active && (looking || following()));
+    followBy = Date.now() + FOLLOW_MS;
     looking = false;
     active = here;
     listeners.forEach(fn => fn());
@@ -45,14 +50,15 @@ export function FactoryScope({ threadId }: { threadId: string }) {
   useLayoutEffect(() => {
     if (context !== threadId || active !== threadId) return;
     looking = selected;
-    if (selected) follow = false;
+    if (selected || !following()) follow = false;
     if (!follow || !loaded) return;
     // Leave very brief switches alone. BB focuses a matching instance and
     // appends one only if this thread has never opened Software Factory.
     const token = setTimeout(() => {
-      if (!follow || active !== threadId) return;
+      if (active !== threadId) return;
+      const due = following();
       follow = false;
-      if (!document.hidden) panel.openTab({ tab: target });
+      if (due && !document.hidden) panel.openTab({ tab: target });
     }, 140);
     return () => clearTimeout(token);
   }, [context, threadId, selected, loaded, panel]);
