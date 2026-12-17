@@ -1,7 +1,7 @@
 function inspectJob(g,j){
  const event=activityLabel(j);
  if(isRunning(j)&&event)return event+' at '+clock(j.activity.at)+' '+zoneAt(j.activity.at)+'.';
- if(isQueued(j))return j.who+' is waiting for its turn.';
+ if(isQueued(j))return j.who+' '+(turnChange(g,j)?.[2]||'is waiting for its turn.');
  if(isRunning(j)){
   return j.context||'BB reports this agent is working.'
  }

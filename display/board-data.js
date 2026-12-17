@@ -134,11 +134,20 @@ function boardFoot(){
  if(z.data.key==='thread'&&z.current.reviews.length)return word(z.current.reviews.length,'agent')+' · '+word(z.current.reviews.length+z.current.earlier.length,'assignment');
  return word(n,'agent')
 }
+// A pending thread lead is not always queued: BB may be starting or stopping its turn.
+// A replay holds no thread status of its own, so there the wording stays neutral.
+function turnChange(g,j){
+ if(g.key!=='thread'||j!==g.builder||!isQueued(j))return null;
+ const status=board.replay?'':record.thread.status;
+ if(status==='pending')return null;
+ return status==='starting'?['Starting','BB is starting this turn.','is starting.']:status==='stopping'?['Stopping','BB is stopping this turn.','is stopping.']:['Between turns','No agent is working right now.','is between turns.']
+}
 function stepDisplay(z){
  const g=z.current,working=z.active,flags=z.flags.length;
  const busy=working.filter(r=>!isQueued(r.j)),queue=working.filter(r=>isQueued(r.j)),n=busy.length,done=z.builds.filter(row=>row.j.state!=='idle').length;
   const last=busy.filter(r=>r.j.activity).sort((a,b)=>b.j.activity.at-a.j.activity.at)[0];
   const lead=g.builder,people=g.reviews.length,num=people+g.earlier.length;
+  const change=turnChange(g,lead),others=queue.length-1;
   if(people>0&&!working.length&&!flags&&g.key==='thread')return {meta:'Thread activity',head:word(people,'agent')+' finished',body:word(num,'assignment')+' returned.'+(people>6?' The floor shows the six most recent.':'')};
-  return {meta:g.key==='thread'?'Thread activity':'Workflow activity',head:n?word(n,'agent')+' working':queue.length?'Waiting for '+(queue.length===1?'its turn':'their turn'):flags?'Follow-up needed':done?'Work returned':'Thread idle',body:last?last.j.who+' · '+activityLabel(last.j)+' at '+lessTime(last.j.activity.at)+'.':n?busy.slice(0,3).map(u=>u.j.who).join(', ')+(n>3?' and '+(n-3)+' more':'')+(n===1?' is':' are')+' working.':queue.length?'No agent is working right now.':flags?word(flags,'call')+' to check.':done?word(done,'result')+' returned to this thread.':lead.who+' has no work running.'}
+  return {meta:g.key==='thread'?'Thread activity':'Workflow activity',head:n?word(n,'agent')+' working':change?change[0]:queue.length?'Waiting for '+(queue.length===1?'its turn':'their turn'):flags?'Follow-up needed':done?'Work returned':'Thread idle',body:last?last.j.who+' · '+activityLabel(last.j)+' at '+lessTime(last.j.activity.at)+'.':n?busy.slice(0,3).map(u=>u.j.who).join(', ')+(n>3?' and '+(n-3)+' more':'')+(n===1?' is':' are')+' working.':change?change[1]+(others?' '+word(others,'agent')+(others===1?' is waiting for its turn.':' are waiting for their turn.'):''):queue.length?'No agent is working right now.':flags?word(flags,'call')+' to check.':done?word(done,'result')+' returned to this thread.':lead.who+' has no work running.'}
 }

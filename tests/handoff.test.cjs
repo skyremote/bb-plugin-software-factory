@@ -159,7 +159,7 @@ test('Both sides agree on what counts as an issue', () => {
 });
 
 // The board's own reading of a floor, run without a page.
-function readBoard(floor) {
+function readBoard(floor, replay = false) {
   const read = name => fs.readFileSync(path.join(__dirname, '../display', name), 'utf8');
   const word = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
   const context = vm.createContext({
@@ -167,19 +167,22 @@ function readBoard(floor) {
     record: floor, groups: [], liveMode: true, liveReady: true, seed: {}, scope: [], briefs: { stages: [], issue: {} },
   });
   const states = read('data.js').match(/^const is(?:Running|Queued)=.*;$/gm).join('\n');
-  vm.runInContext([states, read('events.js'), read('board-data.js')].join('\n'), context);
-  return JSON.parse(vm.runInContext(`groups=groupJobs(record);
-    const z=deriveBoard(getBoardData(),record.at),{head,body}=stepDisplay(z),names=rows=>rows.map(row=>nomen(row.j));
-    JSON.stringify({head,body,work:names(z.work),flags:names(z.flags)})`, context));
+  vm.runInContext([states, read('events.js'), read('board-data.js'), read('board-detail.js')].join('\n'), context);
+  return JSON.parse(vm.runInContext(`groups=groupJobs(record);board.replay=${replay};
+    const z=deriveBoard(getBoardData(),record.at,board.replay),{head,body}=stepDisplay(z),names=rows=>rows.map(row=>nomen(row.j));
+    JSON.stringify({head,body,work:names(z.work),flags:names(z.flags),calls:callList(z.current).map(j=>inspectJob(z.current,j))})`, context));
 }
 
 test('A lead waiting for its turn is open work, never working and never a follow-up', () => {
   const show = (state, reviews = [], active = false) => {
     const floor = normal();
     floor.at = at + 60_000;
+    floor.thread.status = 'pending';
     floor.other = [];
     floor.work = { ...floor.work, active, builder: job(1, state, active ? { end: null } : {}), reviews, earlier: [] };
-    return readBoard(floor);
+    const { calls, ...board } = readBoard(floor);
+    if (state === 'pending') assert.equal(calls[0], 'Opus is waiting for its turn.');
+    return board;
   };
   assert.deepEqual(show('pending', [], true), { head: 'Waiting for its turn', body: 'No agent is working right now.', work: ['Pending'], flags: [] });
   // Helpers keep their own state beside it.
@@ -190,5 +193,33 @@ test('A lead waiting for its turn is open work, never working and never a follow
   for (const [state, name] of [['failed', 'Failed'], ['blocked', 'Blocked'], ['waiting', 'Waiting']]) {
     const board = show(state);
     assert.deepEqual([board.head, board.work, board.flags], ['Follow-up needed', [], [name]]);
+  }
+});
+
+test('A lead that BB is starting or stopping is never described as queued', () => {
+  const show = (status, reviews = [], replay = false) => {
+    const floor = normal();
+    floor.at = at + 60_000;
+    floor.thread.status = status;
+    floor.other = [];
+    floor.work = { ...floor.work, active: true, builder: job(1, 'pending', { end: null }), reviews, earlier: [] };
+    return readBoard(floor, replay);
+  };
+  const helper = n => job(n, 'queued', { end: null }), queued = 'Opus is waiting for its turn.';
+  for (const [status, head, verb] of [['starting', 'Starting', 'starting'], ['stopping', 'Stopping', 'stopping']]) {
+    const body = `BB is ${verb} this turn.`, lead = `Opus is ${verb}.`;
+    // Only the wording changes. The lead stays pending, open work and no follow-up.
+    assert.deepEqual(show(status), { head, body, work: ['Pending'], flags: [], calls: [lead] });
+    // Helpers that really are queued keep saying so.
+    const one = show(status, [helper(2)]), two = show(status, [helper(2), helper(3)]);
+    assert.deepEqual([one.head, one.body, one.calls], [head, body + ' 1 agent is waiting for its turn.', [lead, queued]]);
+    assert.deepEqual([two.head, two.body, two.calls], [head, body + ' 2 agents are waiting for their turn.', [lead, queued, queued]]);
+    assert.equal(show(status, [job(2, 'running', { end: null })]).head, '1 agent working');
+  }
+  assert.deepEqual([show('pending', [helper(2)]).head, show('pending', [helper(2)]).calls], ['Waiting for their turn', [queued, queued]]);
+  // The live status may have moved on since a replay began, so a replay does not use it.
+  for (const status of ['starting', 'stopping', 'pending', 'active']) {
+    const past = show(status, [helper(2)], true);
+    assert.deepEqual([past.head, past.calls], ['Between turns', ['Opus is between turns.', queued]], status);
   }
 });
